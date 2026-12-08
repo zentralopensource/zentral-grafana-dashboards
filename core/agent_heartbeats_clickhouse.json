@@ -1,0 +1,1078 @@
+{
+  "__inputs": [
+    {
+      "name": "DS_CLICKHOUSE",
+      "label": "ClickHouse",
+      "description": "",
+      "type": "datasource",
+      "pluginId": "grafana-clickhouse-datasource",
+      "pluginName": "ClickHouse"
+    }
+  ],
+  "__elements": {},
+  "__requires": [
+    {
+      "type": "grafana",
+      "id": "grafana",
+      "name": "Grafana",
+      "version": "12.3.1"
+    },
+    {
+      "type": "datasource",
+      "id": "grafana-clickhouse-datasource",
+      "name": "ClickHouse",
+      "version": "4.11.4"
+    },
+    {
+      "type": "panel",
+      "id": "stat",
+      "name": "Stat",
+      "version": ""
+    },
+    {
+      "type": "panel",
+      "id": "table",
+      "name": "Table",
+      "version": ""
+    },
+    {
+      "type": "panel",
+      "id": "text",
+      "name": "Text",
+      "version": ""
+    },
+    {
+      "type": "panel",
+      "id": "timeseries",
+      "name": "Time series",
+      "version": ""
+    }
+  ],
+  "annotations": {
+    "list": [
+      {
+        "builtIn": 1,
+        "datasource": {
+          "type": "grafana",
+          "uid": "-- Grafana --"
+        },
+        "enable": true,
+        "hide": true,
+        "iconColor": "rgba(0, 211, 255, 1)",
+        "name": "Annotations & Alerts",
+        "type": "dashboard"
+      }
+    ]
+  },
+  "editable": true,
+  "fiscalYearStartMonth": 0,
+  "graphTooltip": 0,
+  "id": null,
+  "links": [],
+  "panels": [
+    {
+      "description": "",
+      "fieldConfig": {
+        "defaults": {},
+        "overrides": []
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 0,
+        "w": 8,
+        "h": 12
+      },
+      "id": 1,
+      "options": {
+        "mode": "markdown",
+        "content": "**What this shows**\n\nZentral keeps the last contact of each agent on each device. An *agent* here is a channel a device\ntalks to Zentral on: MDM, Osquery, Santa, Munki (the Zentral scripts), Monolith (the Munki repository)\nand Turbo. Three words have the same meaning for a device and for an agent.\n\n- **Known**: talked to Zentral at least once, at any time.\n- **Active**: talked to Zentral in the last *Active within* days.\n- **Silent**: no contact for *Silent after* days.\n\nA device talks when one of its agents talks. Between the two periods, a device or an agent is\nneither active nor silent. An *active device with a silent agent* is thus a device where one agent\ntalked in the last *Active within* days and one other agent did not talk for *Silent after* days.\n\n**The time range selects when the last contact happened.** A silent agent or a silent device is\nlisted only if its last contact is inside the range. Zoom on a peak of one of the two *by date of\nlast contact* panels to list what stopped at that moment.\n\n**Limits**\n\n- An agent is expected on a device only because it talked to Zentral once. A device that was\n  retired, wiped or moved to another setup stays in the lists.\n- The name, the user and the tags come from the last event of the device. They are empty when\n  this event is older than the retention of the event store.\n- A device that comes back after a long time can show silent agents for some hours, until each\n  agent talks again.\n- Munki runs less often than the other agents on a device that sleeps a lot. Look at\n  *contact_days_7d* and *heartbeats_7d* before you call a Munki agent broken.\n"
+      },
+      "pluginVersion": "12.3.1",
+      "title": "",
+      "type": "text"
+    },
+    {
+      "datasource": {
+        "type": "grafana-clickhouse-datasource",
+        "uid": "${DS_CLICKHOUSE}"
+      },
+      "description": "",
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "fixed",
+            "fixedColor": "text"
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Active, with a silent agent"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "orange"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Silent devices"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "red"
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "gridPos": {
+        "x": 8,
+        "y": 0,
+        "w": 16,
+        "h": 4
+      },
+      "id": 2,
+      "options": {
+        "colorMode": "value",
+        "graphMode": "none",
+        "textMode": "value_and_name",
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        }
+      },
+      "pluginVersion": "12.3.1",
+      "title": "Devices",
+      "type": "stat",
+      "targets": [
+        {
+          "datasource": {
+            "type": "grafana-clickhouse-datasource",
+            "uid": "${DS_CLICKHOUSE}"
+          },
+          "editorType": "sql",
+          "format": 1,
+          "pluginVersion": "4.11.4",
+          "queryType": "table",
+          "rawSql": "WITH agent_state AS (\n    SELECT\n        serial_number,\n        multiIf(type = 'mdm_request', 'mdm',\n                type = 'osquery_request', 'osquery',\n                type = 'munki_request', 'munki',\n                type = 'monolith_munki_request', 'monolith',\n                type = 'turbo_request', 'turbo',\n                'santa') AS agent,\n        CAST(max(last_seen) AS DateTime64(9, 'UTC')) AS agent_last_seen,\n        argMax(type, last_seen) AS agent_last_type\n    FROM zentral_events_machine_heartbeats\n    WHERE type IN ('mdm_request', 'osquery_request', 'munki_request', 'monolith_munki_request', 'turbo_request', 'santa_preflight', 'santa_postflight')\n      AND serial_number != ''\n      AND last_seen <= now() + INTERVAL 1 HOUR\n    GROUP BY serial_number, agent\n    HAVING agent IN (${agents:singlequote})\n),\ndevice_state AS (\n    SELECT\n        serial_number,\n        max(agent_last_seen) AS device_last_seen,\n        argMax(agent_last_type, agent_last_seen) AS device_last_type,\n        argMax(agent, agent_last_seen) AS device_last_agent,\n        groupArray((agent, agent_last_seen)) AS agent_states,\n        maxOrNullIf(agent_last_seen, agent = 'mdm') AS mdm_last_seen,\n        maxOrNullIf(agent_last_seen, agent = 'osquery') AS osquery_last_seen,\n        maxOrNullIf(agent_last_seen, agent = 'santa') AS santa_last_seen,\n        maxOrNullIf(agent_last_seen, agent = 'munki') AS munki_last_seen,\n        maxOrNullIf(agent_last_seen, agent = 'monolith') AS monolith_last_seen,\n        maxOrNullIf(agent_last_seen, agent = 'turbo') AS turbo_last_seen,\n        count() AS agent_count\n    FROM agent_state\n    GROUP BY serial_number\n),\npartial AS (\n    SELECT\n        *,\n        arraySort(arrayMap(x -> x.1, arrayFilter(\n            x -> x.2 <= now() - INTERVAL greatest(${silent_after}, ${active_within}) DAY AND x.2 >= $__fromTime AND x.2 <= $__toTime,\n            agent_states))) AS silent_agents,\n        arraySort(arrayMap(x -> x.1, arrayFilter(\n            x -> x.2 > now() - INTERVAL ${active_within} DAY,\n            agent_states))) AS active_agents,\n        arrayMin(arrayMap(x -> x.2, arrayFilter(x -> has(silent_agents, x.1), agent_states))) AS oldest_silent_agent_last_seen\n    FROM device_state\n    WHERE device_last_seen > now() - INTERVAL ${active_within} DAY\n      AND notEmpty(silent_agents)\n)\nSELECT\n    (SELECT count() FROM device_state) AS \"Known devices\",\n    (SELECT count() FROM device_state\n     WHERE device_last_seen > now() - INTERVAL ${active_within} DAY) AS \"Active devices\",\n    (SELECT count() FROM partial) AS \"Active, with a silent agent\",\n    (SELECT count() FROM device_state\n     WHERE device_last_seen <= now() - INTERVAL greatest(${silent_after}, ${active_within}) DAY\n       AND device_last_seen >= $__fromTime AND device_last_seen <= $__toTime) AS \"Silent devices\"\n",
+          "refId": "A"
+        }
+      ]
+    },
+    {
+      "datasource": {
+        "type": "grafana-clickhouse-datasource",
+        "uid": "${DS_CLICKHOUSE}"
+      },
+      "description": "Only the active devices are counted. Known: the agent talked at least once, at any time. Active and silent: the same periods as for a device. A silent agent is counted only if its last contact is inside the time range.",
+      "fieldConfig": {
+        "defaults": {},
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "silent %"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "percent"
+              },
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "gauge",
+                  "mode": "basic"
+                }
+              },
+              {
+                "id": "max",
+                "value": 10
+              },
+              {
+                "id": "min",
+                "value": 0
+              },
+              {
+                "id": "custom.width",
+                "value": 130
+              }
+            ]
+          }
+        ]
+      },
+      "gridPos": {
+        "x": 8,
+        "y": 4,
+        "w": 8,
+        "h": 8
+      },
+      "id": 3,
+      "options": {
+        "cellHeight": "sm",
+        "showHeader": true
+      },
+      "pluginVersion": "12.3.1",
+      "title": "Agents of the active devices",
+      "type": "table",
+      "targets": [
+        {
+          "datasource": {
+            "type": "grafana-clickhouse-datasource",
+            "uid": "${DS_CLICKHOUSE}"
+          },
+          "editorType": "sql",
+          "format": 1,
+          "pluginVersion": "4.11.4",
+          "queryType": "table",
+          "rawSql": "WITH agent_state AS (\n    SELECT\n        serial_number,\n        multiIf(type = 'mdm_request', 'mdm',\n                type = 'osquery_request', 'osquery',\n                type = 'munki_request', 'munki',\n                type = 'monolith_munki_request', 'monolith',\n                type = 'turbo_request', 'turbo',\n                'santa') AS agent,\n        CAST(max(last_seen) AS DateTime64(9, 'UTC')) AS agent_last_seen,\n        argMax(type, last_seen) AS agent_last_type\n    FROM zentral_events_machine_heartbeats\n    WHERE type IN ('mdm_request', 'osquery_request', 'munki_request', 'monolith_munki_request', 'turbo_request', 'santa_preflight', 'santa_postflight')\n      AND serial_number != ''\n      AND last_seen <= now() + INTERVAL 1 HOUR\n    GROUP BY serial_number, agent\n    HAVING agent IN (${agents:singlequote})\n),\ndevice_state AS (\n    SELECT\n        serial_number,\n        max(agent_last_seen) AS device_last_seen,\n        argMax(agent_last_type, agent_last_seen) AS device_last_type,\n        argMax(agent, agent_last_seen) AS device_last_agent,\n        groupArray((agent, agent_last_seen)) AS agent_states,\n        maxOrNullIf(agent_last_seen, agent = 'mdm') AS mdm_last_seen,\n        maxOrNullIf(agent_last_seen, agent = 'osquery') AS osquery_last_seen,\n        maxOrNullIf(agent_last_seen, agent = 'santa') AS santa_last_seen,\n        maxOrNullIf(agent_last_seen, agent = 'munki') AS munki_last_seen,\n        maxOrNullIf(agent_last_seen, agent = 'monolith') AS monolith_last_seen,\n        maxOrNullIf(agent_last_seen, agent = 'turbo') AS turbo_last_seen,\n        count() AS agent_count\n    FROM agent_state\n    GROUP BY serial_number\n)\nSELECT\n    a.agent AS agent,\n    count() AS \"known\",\n    countIf(a.agent_last_seen > now() - INTERVAL ${active_within} DAY) AS \"active\",\n    countIf(a.agent_last_seen <= now() - INTERVAL greatest(${silent_after}, ${active_within}) DAY\n            AND a.agent_last_seen >= $__fromTime AND a.agent_last_seen <= $__toTime) AS \"silent\",\n    round(100 * silent / count(), 2) AS \"silent %\"\nFROM agent_state AS a\nJOIN device_state AS d ON d.serial_number = a.serial_number\nWHERE d.device_last_seen > now() - INTERVAL ${active_within} DAY\nGROUP BY agent\nORDER BY agent\n",
+          "refId": "A"
+        }
+      ]
+    },
+    {
+      "datasource": {
+        "type": "grafana-clickhouse-datasource",
+        "uid": "${DS_CLICKHOUSE}"
+      },
+      "description": "Which agents stopped together on the active devices.",
+      "fieldConfig": {
+        "defaults": {},
+        "overrides": []
+      },
+      "gridPos": {
+        "x": 16,
+        "y": 4,
+        "w": 8,
+        "h": 8
+      },
+      "id": 4,
+      "options": {
+        "cellHeight": "sm",
+        "showHeader": true
+      },
+      "pluginVersion": "12.3.1",
+      "title": "Silent and active agents, by combination",
+      "type": "table",
+      "targets": [
+        {
+          "datasource": {
+            "type": "grafana-clickhouse-datasource",
+            "uid": "${DS_CLICKHOUSE}"
+          },
+          "editorType": "sql",
+          "format": 1,
+          "pluginVersion": "4.11.4",
+          "queryType": "table",
+          "rawSql": "WITH agent_state AS (\n    SELECT\n        serial_number,\n        multiIf(type = 'mdm_request', 'mdm',\n                type = 'osquery_request', 'osquery',\n                type = 'munki_request', 'munki',\n                type = 'monolith_munki_request', 'monolith',\n                type = 'turbo_request', 'turbo',\n                'santa') AS agent,\n        CAST(max(last_seen) AS DateTime64(9, 'UTC')) AS agent_last_seen,\n        argMax(type, last_seen) AS agent_last_type\n    FROM zentral_events_machine_heartbeats\n    WHERE type IN ('mdm_request', 'osquery_request', 'munki_request', 'monolith_munki_request', 'turbo_request', 'santa_preflight', 'santa_postflight')\n      AND serial_number != ''\n      AND last_seen <= now() + INTERVAL 1 HOUR\n    GROUP BY serial_number, agent\n    HAVING agent IN (${agents:singlequote})\n),\ndevice_state AS (\n    SELECT\n        serial_number,\n        max(agent_last_seen) AS device_last_seen,\n        argMax(agent_last_type, agent_last_seen) AS device_last_type,\n        argMax(agent, agent_last_seen) AS device_last_agent,\n        groupArray((agent, agent_last_seen)) AS agent_states,\n        maxOrNullIf(agent_last_seen, agent = 'mdm') AS mdm_last_seen,\n        maxOrNullIf(agent_last_seen, agent = 'osquery') AS osquery_last_seen,\n        maxOrNullIf(agent_last_seen, agent = 'santa') AS santa_last_seen,\n        maxOrNullIf(agent_last_seen, agent = 'munki') AS munki_last_seen,\n        maxOrNullIf(agent_last_seen, agent = 'monolith') AS monolith_last_seen,\n        maxOrNullIf(agent_last_seen, agent = 'turbo') AS turbo_last_seen,\n        count() AS agent_count\n    FROM agent_state\n    GROUP BY serial_number\n),\npartial AS (\n    SELECT\n        *,\n        arraySort(arrayMap(x -> x.1, arrayFilter(\n            x -> x.2 <= now() - INTERVAL greatest(${silent_after}, ${active_within}) DAY AND x.2 >= $__fromTime AND x.2 <= $__toTime,\n            agent_states))) AS silent_agents,\n        arraySort(arrayMap(x -> x.1, arrayFilter(\n            x -> x.2 > now() - INTERVAL ${active_within} DAY,\n            agent_states))) AS active_agents,\n        arrayMin(arrayMap(x -> x.2, arrayFilter(x -> has(silent_agents, x.1), agent_states))) AS oldest_silent_agent_last_seen\n    FROM device_state\n    WHERE device_last_seen > now() - INTERVAL ${active_within} DAY\n      AND notEmpty(silent_agents)\n)\nSELECT\n    arrayStringConcat(silent_agents, ', ') AS \"silent agents\",\n    arrayStringConcat(active_agents, ', ') AS \"active agents\",\n    count() AS devices\nFROM partial\nGROUP BY silent_agents, active_agents\nORDER BY devices DESC\nLIMIT 50\n",
+          "refId": "A"
+        }
+      ]
+    },
+    {
+      "type": "row",
+      "title": "Active devices with a silent agent",
+      "collapsed": false,
+      "gridPos": {
+        "x": 0,
+        "y": 12,
+        "w": 24,
+        "h": 1
+      },
+      "id": 100,
+      "panels": []
+    },
+    {
+      "datasource": {
+        "type": "grafana-clickhouse-datasource",
+        "uid": "${DS_CLICKHOUSE}"
+      },
+      "description": "When each silent agent talked to Zentral for the last time. A peak is a date when many agents stopped together.",
+      "fieldConfig": {
+        "defaults": {
+          "displayName": "${__field.labels.agent}",
+          "custom": {
+            "drawStyle": "bars",
+            "fillOpacity": 80,
+            "lineWidth": 0,
+            "stacking": {
+              "mode": "normal",
+              "group": "A"
+            }
+          },
+          "min": 0,
+          "decimals": 0
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 13,
+        "w": 24,
+        "h": 8
+      },
+      "id": 5,
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "pluginVersion": "12.3.1",
+      "title": "Silent agents of the active devices, by date of last contact",
+      "type": "timeseries",
+      "targets": [
+        {
+          "datasource": {
+            "type": "grafana-clickhouse-datasource",
+            "uid": "${DS_CLICKHOUSE}"
+          },
+          "editorType": "sql",
+          "format": 0,
+          "pluginVersion": "4.11.4",
+          "queryType": "timeseries",
+          "rawSql": "WITH agent_state AS (\n    SELECT\n        serial_number,\n        multiIf(type = 'mdm_request', 'mdm',\n                type = 'osquery_request', 'osquery',\n                type = 'munki_request', 'munki',\n                type = 'monolith_munki_request', 'monolith',\n                type = 'turbo_request', 'turbo',\n                'santa') AS agent,\n        CAST(max(last_seen) AS DateTime64(9, 'UTC')) AS agent_last_seen,\n        argMax(type, last_seen) AS agent_last_type\n    FROM zentral_events_machine_heartbeats\n    WHERE type IN ('mdm_request', 'osquery_request', 'munki_request', 'monolith_munki_request', 'turbo_request', 'santa_preflight', 'santa_postflight')\n      AND serial_number != ''\n      AND last_seen <= now() + INTERVAL 1 HOUR\n    GROUP BY serial_number, agent\n    HAVING agent IN (${agents:singlequote})\n),\ndevice_state AS (\n    SELECT\n        serial_number,\n        max(agent_last_seen) AS device_last_seen,\n        argMax(agent_last_type, agent_last_seen) AS device_last_type,\n        argMax(agent, agent_last_seen) AS device_last_agent,\n        groupArray((agent, agent_last_seen)) AS agent_states,\n        maxOrNullIf(agent_last_seen, agent = 'mdm') AS mdm_last_seen,\n        maxOrNullIf(agent_last_seen, agent = 'osquery') AS osquery_last_seen,\n        maxOrNullIf(agent_last_seen, agent = 'santa') AS santa_last_seen,\n        maxOrNullIf(agent_last_seen, agent = 'munki') AS munki_last_seen,\n        maxOrNullIf(agent_last_seen, agent = 'monolith') AS monolith_last_seen,\n        maxOrNullIf(agent_last_seen, agent = 'turbo') AS turbo_last_seen,\n        count() AS agent_count\n    FROM agent_state\n    GROUP BY serial_number\n),\npartial AS (\n    SELECT\n        *,\n        arraySort(arrayMap(x -> x.1, arrayFilter(\n            x -> x.2 <= now() - INTERVAL greatest(${silent_after}, ${active_within}) DAY AND x.2 >= $__fromTime AND x.2 <= $__toTime,\n            agent_states))) AS silent_agents,\n        arraySort(arrayMap(x -> x.1, arrayFilter(\n            x -> x.2 > now() - INTERVAL ${active_within} DAY,\n            agent_states))) AS active_agents,\n        arrayMin(arrayMap(x -> x.2, arrayFilter(x -> has(silent_agents, x.1), agent_states))) AS oldest_silent_agent_last_seen\n    FROM device_state\n    WHERE device_last_seen > now() - INTERVAL ${active_within} DAY\n      AND notEmpty(silent_agents)\n)\nSELECT\n    $__timeInterval(stopped.2) AS time,\n    stopped.1 AS agent,\n    count() AS devices\nFROM (\n    SELECT arrayJoin(arrayFilter(x -> has(silent_agents, x.1), agent_states)) AS stopped\n    FROM partial\n)\nGROUP BY time, agent\nORDER BY time\n",
+          "refId": "A"
+        }
+      ],
+      "maxDataPoints": 120,
+      "interval": "1d"
+    },
+    {
+      "datasource": {
+        "type": "grafana-clickhouse-datasource",
+        "uid": "${DS_CLICKHOUSE}"
+      },
+      "description": "days_silent: the days since the last contact of the agent that is silent for the longest time. contact_days_7d and heartbeats_7d: how much the device talked in the last 7 days, all agents. An agent cell is green when the agent is active and red when it is silent.",
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "filterable": true
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "serial_number"
+            },
+            "properties": [
+              {
+                "id": "links",
+                "value": [
+                  {
+                    "title": "Open in Zentral",
+                    "url": "${zentral_url}/inventory/machine/${__value.raw}/",
+                    "targetBlank": true
+                  }
+                ]
+              },
+              {
+                "id": "custom.width",
+                "value": 140
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "last_contact"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "dateTimeFromNow"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "mdm"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "dateTimeFromNow"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "osquery"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "dateTimeFromNow"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "santa"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "dateTimeFromNow"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "munki"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "dateTimeFromNow"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "monolith"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "dateTimeFromNow"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "turbo"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "dateTimeFromNow"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "mdm"
+            },
+            "properties": [
+              {
+                "id": "custom.styleField",
+                "value": "mdm_style"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "osquery"
+            },
+            "properties": [
+              {
+                "id": "custom.styleField",
+                "value": "osquery_style"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "santa"
+            },
+            "properties": [
+              {
+                "id": "custom.styleField",
+                "value": "santa_style"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "munki"
+            },
+            "properties": [
+              {
+                "id": "custom.styleField",
+                "value": "munki_style"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "monolith"
+            },
+            "properties": [
+              {
+                "id": "custom.styleField",
+                "value": "monolith_style"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "turbo"
+            },
+            "properties": [
+              {
+                "id": "custom.styleField",
+                "value": "turbo_style"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byRegexp",
+              "options": "/_style$/"
+            },
+            "properties": [
+              {
+                "id": "custom.hideFrom.viz",
+                "value": true
+              }
+            ]
+          }
+        ]
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 21,
+        "w": 24,
+        "h": 12
+      },
+      "id": 6,
+      "options": {
+        "cellHeight": "sm",
+        "showHeader": true,
+        "sortBy": [
+          {
+            "displayName": "days_silent",
+            "desc": true
+          }
+        ]
+      },
+      "pluginVersion": "12.3.1",
+      "title": "Active devices with a silent agent",
+      "type": "table",
+      "targets": [
+        {
+          "datasource": {
+            "type": "grafana-clickhouse-datasource",
+            "uid": "${DS_CLICKHOUSE}"
+          },
+          "editorType": "sql",
+          "format": 1,
+          "pluginVersion": "4.11.4",
+          "queryType": "table",
+          "rawSql": "WITH agent_state AS (\n    SELECT\n        serial_number,\n        multiIf(type = 'mdm_request', 'mdm',\n                type = 'osquery_request', 'osquery',\n                type = 'munki_request', 'munki',\n                type = 'monolith_munki_request', 'monolith',\n                type = 'turbo_request', 'turbo',\n                'santa') AS agent,\n        CAST(max(last_seen) AS DateTime64(9, 'UTC')) AS agent_last_seen,\n        argMax(type, last_seen) AS agent_last_type\n    FROM zentral_events_machine_heartbeats\n    WHERE type IN ('mdm_request', 'osquery_request', 'munki_request', 'monolith_munki_request', 'turbo_request', 'santa_preflight', 'santa_postflight')\n      AND serial_number != ''\n      AND last_seen <= now() + INTERVAL 1 HOUR\n    GROUP BY serial_number, agent\n    HAVING agent IN (${agents:singlequote})\n),\ndevice_state AS (\n    SELECT\n        serial_number,\n        max(agent_last_seen) AS device_last_seen,\n        argMax(agent_last_type, agent_last_seen) AS device_last_type,\n        argMax(agent, agent_last_seen) AS device_last_agent,\n        groupArray((agent, agent_last_seen)) AS agent_states,\n        maxOrNullIf(agent_last_seen, agent = 'mdm') AS mdm_last_seen,\n        maxOrNullIf(agent_last_seen, agent = 'osquery') AS osquery_last_seen,\n        maxOrNullIf(agent_last_seen, agent = 'santa') AS santa_last_seen,\n        maxOrNullIf(agent_last_seen, agent = 'munki') AS munki_last_seen,\n        maxOrNullIf(agent_last_seen, agent = 'monolith') AS monolith_last_seen,\n        maxOrNullIf(agent_last_seen, agent = 'turbo') AS turbo_last_seen,\n        count() AS agent_count\n    FROM agent_state\n    GROUP BY serial_number\n),\npartial AS (\n    SELECT\n        *,\n        arraySort(arrayMap(x -> x.1, arrayFilter(\n            x -> x.2 <= now() - INTERVAL greatest(${silent_after}, ${active_within}) DAY AND x.2 >= $__fromTime AND x.2 <= $__toTime,\n            agent_states))) AS silent_agents,\n        arraySort(arrayMap(x -> x.1, arrayFilter(\n            x -> x.2 > now() - INTERVAL ${active_within} DAY,\n            agent_states))) AS active_agents,\n        arrayMin(arrayMap(x -> x.2, arrayFilter(x -> has(silent_agents, x.1), agent_states))) AS oldest_silent_agent_last_seen\n    FROM device_state\n    WHERE device_last_seen > now() - INTERVAL ${active_within} DAY\n      AND notEmpty(silent_agents)\n),\ninfo AS (\n    SELECT\n        serial_number,\n        any(coalesce(metadata.machine.mdm.name.:`String`, metadata.machine.munki.name.:`String`,\n                     metadata.machine.osquery.name.:`String`, metadata.machine.santa.name.:`String`, '')) AS name,\n        any(coalesce(metadata.machine.mdm.principal_user.principal_name.:`String`,\n                     metadata.machine.santa.principal_user.principal_name.:`String`,\n                     metadata.machine.munki.principal_user.principal_name.:`String`, '')) AS principal_user,\n        any(coalesce(metadata.machine.platform.:`String`, '')) AS platform,\n        any(coalesce(metadata.machine.mdm.os_version.:`String`, metadata.machine.osquery.os_version.:`String`,\n                     metadata.machine.munki.os_version.:`String`, metadata.machine.santa.os_version.:`String`,\n                     '')) AS os_version,\n        any(arrayStringConcat(arraySort(arrayMap(t -> coalesce(t.name.:`String`, ''),\n                                                 metadata.machine.tags.:`Array(JSON)`)), ', ')) AS tags,\n        any(arrayStringConcat(arraySort(arrayMap(t -> coalesce(t.name.:`String`, ''),\n                                                 metadata.machine.meta_business_units.:`Array(JSON)`)), ', ')) AS business_units\n    FROM zentral_events\n    PREWHERE (type, toDateTime(created_at)) IN (SELECT device_last_type, toDateTime(device_last_seen) FROM partial)\n         AND (serial_number, created_at) IN (SELECT serial_number, device_last_seen FROM partial)\n    GROUP BY serial_number\n),\nactivity AS (\n    SELECT\n        substring(needle, 4) AS serial_number,\n        sum(count) AS heartbeats_7d,\n        uniqExact(date) AS contact_days_7d\n    FROM zentral_events_types_needles_aggs\n    WHERE needle IN (SELECT concat('_s:', serial_number) FROM partial)\n      AND type IN ('mdm_request', 'osquery_request', 'munki_request', 'monolith_munki_request', 'turbo_request', 'santa_preflight', 'santa_postflight')\n      AND date > today() - 7\n    GROUP BY needle\n)\nSELECT\n    d.serial_number AS serial_number,\n    i.name AS name,\n    i.principal_user AS principal_user,\n    i.platform AS platform,\n    i.os_version AS os_version,\n    arrayStringConcat(d.silent_agents, ', ') AS silent_agents,\n    dateDiff('day', d.oldest_silent_agent_last_seen, now()) AS days_silent,\n    d.device_last_seen AS last_contact,\n    d.device_last_agent AS last_agent,\n    d.mdm_last_seen AS mdm,\n    d.osquery_last_seen AS osquery,\n    d.santa_last_seen AS santa,\n    d.munki_last_seen AS munki,\n    d.monolith_last_seen AS monolith,\n    d.turbo_last_seen AS turbo,\n    ac.contact_days_7d AS contact_days_7d,\n    ac.heartbeats_7d AS heartbeats_7d,\n    i.tags AS tags,\n    i.business_units AS business_units,\n    multiIf(d.mdm_last_seen > now() - INTERVAL ${active_within} DAY, '{\"backgroundColor\":\"rgba(86, 166, 75, 0.35)\"}', d.mdm_last_seen <= now() - INTERVAL greatest(${silent_after}, ${active_within}) DAY, '{\"backgroundColor\":\"rgba(224, 47, 68, 0.40)\"}', '') AS mdm_style,\n    multiIf(d.osquery_last_seen > now() - INTERVAL ${active_within} DAY, '{\"backgroundColor\":\"rgba(86, 166, 75, 0.35)\"}', d.osquery_last_seen <= now() - INTERVAL greatest(${silent_after}, ${active_within}) DAY, '{\"backgroundColor\":\"rgba(224, 47, 68, 0.40)\"}', '') AS osquery_style,\n    multiIf(d.santa_last_seen > now() - INTERVAL ${active_within} DAY, '{\"backgroundColor\":\"rgba(86, 166, 75, 0.35)\"}', d.santa_last_seen <= now() - INTERVAL greatest(${silent_after}, ${active_within}) DAY, '{\"backgroundColor\":\"rgba(224, 47, 68, 0.40)\"}', '') AS santa_style,\n    multiIf(d.munki_last_seen > now() - INTERVAL ${active_within} DAY, '{\"backgroundColor\":\"rgba(86, 166, 75, 0.35)\"}', d.munki_last_seen <= now() - INTERVAL greatest(${silent_after}, ${active_within}) DAY, '{\"backgroundColor\":\"rgba(224, 47, 68, 0.40)\"}', '') AS munki_style,\n    multiIf(d.monolith_last_seen > now() - INTERVAL ${active_within} DAY, '{\"backgroundColor\":\"rgba(86, 166, 75, 0.35)\"}', d.monolith_last_seen <= now() - INTERVAL greatest(${silent_after}, ${active_within}) DAY, '{\"backgroundColor\":\"rgba(224, 47, 68, 0.40)\"}', '') AS monolith_style,\n    multiIf(d.turbo_last_seen > now() - INTERVAL ${active_within} DAY, '{\"backgroundColor\":\"rgba(86, 166, 75, 0.35)\"}', d.turbo_last_seen <= now() - INTERVAL greatest(${silent_after}, ${active_within}) DAY, '{\"backgroundColor\":\"rgba(224, 47, 68, 0.40)\"}', '') AS turbo_style\nFROM partial AS d\nLEFT JOIN info AS i ON i.serial_number = d.serial_number\nLEFT JOIN activity AS ac ON ac.serial_number = d.serial_number\nORDER BY days_silent DESC\nLIMIT 5000\n",
+          "refId": "A"
+        }
+      ]
+    },
+    {
+      "type": "row",
+      "title": "Silent devices",
+      "collapsed": false,
+      "gridPos": {
+        "x": 0,
+        "y": 33,
+        "w": 24,
+        "h": 1
+      },
+      "id": 101,
+      "panels": []
+    },
+    {
+      "datasource": {
+        "type": "grafana-clickhouse-datasource",
+        "uid": "${DS_CLICKHOUSE}"
+      },
+      "description": "When each silent device talked to Zentral for the last time, by the agent that did.",
+      "fieldConfig": {
+        "defaults": {
+          "displayName": "${__field.labels.last_agent}",
+          "custom": {
+            "drawStyle": "bars",
+            "fillOpacity": 80,
+            "lineWidth": 0,
+            "stacking": {
+              "mode": "normal",
+              "group": "A"
+            }
+          },
+          "min": 0,
+          "decimals": 0
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 34,
+        "w": 24,
+        "h": 7
+      },
+      "id": 7,
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "pluginVersion": "12.3.1",
+      "title": "Silent devices, by date of last contact",
+      "type": "timeseries",
+      "targets": [
+        {
+          "datasource": {
+            "type": "grafana-clickhouse-datasource",
+            "uid": "${DS_CLICKHOUSE}"
+          },
+          "editorType": "sql",
+          "format": 0,
+          "pluginVersion": "4.11.4",
+          "queryType": "timeseries",
+          "rawSql": "WITH agent_state AS (\n    SELECT\n        serial_number,\n        multiIf(type = 'mdm_request', 'mdm',\n                type = 'osquery_request', 'osquery',\n                type = 'munki_request', 'munki',\n                type = 'monolith_munki_request', 'monolith',\n                type = 'turbo_request', 'turbo',\n                'santa') AS agent,\n        CAST(max(last_seen) AS DateTime64(9, 'UTC')) AS agent_last_seen,\n        argMax(type, last_seen) AS agent_last_type\n    FROM zentral_events_machine_heartbeats\n    WHERE type IN ('mdm_request', 'osquery_request', 'munki_request', 'monolith_munki_request', 'turbo_request', 'santa_preflight', 'santa_postflight')\n      AND serial_number != ''\n      AND last_seen <= now() + INTERVAL 1 HOUR\n    GROUP BY serial_number, agent\n    HAVING agent IN (${agents:singlequote})\n),\ndevice_state AS (\n    SELECT\n        serial_number,\n        max(agent_last_seen) AS device_last_seen,\n        argMax(agent_last_type, agent_last_seen) AS device_last_type,\n        argMax(agent, agent_last_seen) AS device_last_agent,\n        groupArray((agent, agent_last_seen)) AS agent_states,\n        maxOrNullIf(agent_last_seen, agent = 'mdm') AS mdm_last_seen,\n        maxOrNullIf(agent_last_seen, agent = 'osquery') AS osquery_last_seen,\n        maxOrNullIf(agent_last_seen, agent = 'santa') AS santa_last_seen,\n        maxOrNullIf(agent_last_seen, agent = 'munki') AS munki_last_seen,\n        maxOrNullIf(agent_last_seen, agent = 'monolith') AS monolith_last_seen,\n        maxOrNullIf(agent_last_seen, agent = 'turbo') AS turbo_last_seen,\n        count() AS agent_count\n    FROM agent_state\n    GROUP BY serial_number\n),\nsilent AS (\n    SELECT *\n    FROM device_state\n    WHERE device_last_seen <= now() - INTERVAL greatest(${silent_after}, ${active_within}) DAY\n      AND device_last_seen >= $__fromTime AND device_last_seen <= $__toTime\n)\nSELECT\n    $__timeInterval(device_last_seen) AS time,\n    device_last_agent AS last_agent,\n    count() AS devices\nFROM silent\nGROUP BY time, last_agent\nORDER BY time\n",
+          "refId": "A"
+        }
+      ],
+      "maxDataPoints": 120,
+      "interval": "1d"
+    },
+    {
+      "datasource": {
+        "type": "grafana-clickhouse-datasource",
+        "uid": "${DS_CLICKHOUSE}"
+      },
+      "description": "",
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "filterable": true
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "serial_number"
+            },
+            "properties": [
+              {
+                "id": "links",
+                "value": [
+                  {
+                    "title": "Open in Zentral",
+                    "url": "${zentral_url}/inventory/machine/${__value.raw}/",
+                    "targetBlank": true
+                  }
+                ]
+              },
+              {
+                "id": "custom.width",
+                "value": 140
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "last_contact"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "dateTimeFromNow"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "mdm"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "dateTimeFromNow"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "osquery"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "dateTimeFromNow"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "santa"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "dateTimeFromNow"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "munki"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "dateTimeFromNow"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "monolith"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "dateTimeFromNow"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "turbo"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "dateTimeFromNow"
+              }
+            ]
+          }
+        ]
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 41,
+        "w": 24,
+        "h": 12
+      },
+      "id": 8,
+      "options": {
+        "cellHeight": "sm",
+        "showHeader": true,
+        "sortBy": [
+          {
+            "displayName": "last_contact",
+            "desc": true
+          }
+        ]
+      },
+      "pluginVersion": "12.3.1",
+      "title": "Silent devices",
+      "type": "table",
+      "targets": [
+        {
+          "datasource": {
+            "type": "grafana-clickhouse-datasource",
+            "uid": "${DS_CLICKHOUSE}"
+          },
+          "editorType": "sql",
+          "format": 1,
+          "pluginVersion": "4.11.4",
+          "queryType": "table",
+          "rawSql": "WITH agent_state AS (\n    SELECT\n        serial_number,\n        multiIf(type = 'mdm_request', 'mdm',\n                type = 'osquery_request', 'osquery',\n                type = 'munki_request', 'munki',\n                type = 'monolith_munki_request', 'monolith',\n                type = 'turbo_request', 'turbo',\n                'santa') AS agent,\n        CAST(max(last_seen) AS DateTime64(9, 'UTC')) AS agent_last_seen,\n        argMax(type, last_seen) AS agent_last_type\n    FROM zentral_events_machine_heartbeats\n    WHERE type IN ('mdm_request', 'osquery_request', 'munki_request', 'monolith_munki_request', 'turbo_request', 'santa_preflight', 'santa_postflight')\n      AND serial_number != ''\n      AND last_seen <= now() + INTERVAL 1 HOUR\n    GROUP BY serial_number, agent\n    HAVING agent IN (${agents:singlequote})\n),\ndevice_state AS (\n    SELECT\n        serial_number,\n        max(agent_last_seen) AS device_last_seen,\n        argMax(agent_last_type, agent_last_seen) AS device_last_type,\n        argMax(agent, agent_last_seen) AS device_last_agent,\n        groupArray((agent, agent_last_seen)) AS agent_states,\n        maxOrNullIf(agent_last_seen, agent = 'mdm') AS mdm_last_seen,\n        maxOrNullIf(agent_last_seen, agent = 'osquery') AS osquery_last_seen,\n        maxOrNullIf(agent_last_seen, agent = 'santa') AS santa_last_seen,\n        maxOrNullIf(agent_last_seen, agent = 'munki') AS munki_last_seen,\n        maxOrNullIf(agent_last_seen, agent = 'monolith') AS monolith_last_seen,\n        maxOrNullIf(agent_last_seen, agent = 'turbo') AS turbo_last_seen,\n        count() AS agent_count\n    FROM agent_state\n    GROUP BY serial_number\n),\nsilent AS (\n    SELECT *\n    FROM device_state\n    WHERE device_last_seen <= now() - INTERVAL greatest(${silent_after}, ${active_within}) DAY\n      AND device_last_seen >= $__fromTime AND device_last_seen <= $__toTime\n),\ninfo AS (\n    SELECT\n        serial_number,\n        any(coalesce(metadata.machine.mdm.name.:`String`, metadata.machine.munki.name.:`String`,\n                     metadata.machine.osquery.name.:`String`, metadata.machine.santa.name.:`String`, '')) AS name,\n        any(coalesce(metadata.machine.mdm.principal_user.principal_name.:`String`,\n                     metadata.machine.santa.principal_user.principal_name.:`String`,\n                     metadata.machine.munki.principal_user.principal_name.:`String`, '')) AS principal_user,\n        any(coalesce(metadata.machine.platform.:`String`, '')) AS platform,\n        any(coalesce(metadata.machine.mdm.os_version.:`String`, metadata.machine.osquery.os_version.:`String`,\n                     metadata.machine.munki.os_version.:`String`, metadata.machine.santa.os_version.:`String`,\n                     '')) AS os_version,\n        any(arrayStringConcat(arraySort(arrayMap(t -> coalesce(t.name.:`String`, ''),\n                                                 metadata.machine.tags.:`Array(JSON)`)), ', ')) AS tags,\n        any(arrayStringConcat(arraySort(arrayMap(t -> coalesce(t.name.:`String`, ''),\n                                                 metadata.machine.meta_business_units.:`Array(JSON)`)), ', ')) AS business_units\n    FROM zentral_events\n    PREWHERE (type, toDateTime(created_at)) IN (SELECT device_last_type, toDateTime(device_last_seen) FROM silent)\n         AND (serial_number, created_at) IN (SELECT serial_number, device_last_seen FROM silent)\n    GROUP BY serial_number\n)\nSELECT\n    d.serial_number AS serial_number,\n    i.name AS name,\n    i.principal_user AS principal_user,\n    i.platform AS platform,\n    i.os_version AS os_version,\n    dateDiff('day', d.device_last_seen, now()) AS days_silent,\n    d.device_last_seen AS last_contact,\n    d.device_last_agent AS last_agent,\n    d.mdm_last_seen AS mdm,\n    d.osquery_last_seen AS osquery,\n    d.santa_last_seen AS santa,\n    d.munki_last_seen AS munki,\n    d.monolith_last_seen AS monolith,\n    d.turbo_last_seen AS turbo,\n    i.tags AS tags,\n    i.business_units AS business_units\nFROM silent AS d\nLEFT JOIN info AS i ON i.serial_number = d.serial_number\nORDER BY d.device_last_seen DESC\nLIMIT 5000\n",
+          "refId": "A"
+        }
+      ]
+    },
+    {
+      "type": "row",
+      "title": "History, last 31 days",
+      "collapsed": false,
+      "gridPos": {
+        "x": 0,
+        "y": 53,
+        "w": 24,
+        "h": 1
+      },
+      "id": 102,
+      "panels": []
+    },
+    {
+      "datasource": {
+        "type": "grafana-clickhouse-datasource",
+        "uid": "${DS_CLICKHOUSE}"
+      },
+      "description": "From the daily counts that Zentral keeps for 31 days. An agent that drops while the others stay level has a fleet-wide problem.",
+      "fieldConfig": {
+        "defaults": {
+          "displayName": "${__field.labels.agent}",
+          "min": 0,
+          "decimals": 0,
+          "custom": {
+            "lineWidth": 2
+          }
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 54,
+        "w": 24,
+        "h": 8
+      },
+      "id": 9,
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      },
+      "pluginVersion": "12.3.1",
+      "title": "Devices in contact each day, by agent",
+      "type": "timeseries",
+      "targets": [
+        {
+          "datasource": {
+            "type": "grafana-clickhouse-datasource",
+            "uid": "${DS_CLICKHOUSE}"
+          },
+          "editorType": "sql",
+          "format": 0,
+          "pluginVersion": "4.11.4",
+          "queryType": "timeseries",
+          "rawSql": "SELECT\n    toDateTime(date) AS time,\n    multiIf(type = 'mdm_request', 'mdm',\n                type = 'osquery_request', 'osquery',\n                type = 'munki_request', 'munki',\n                type = 'monolith_munki_request', 'monolith',\n                type = 'turbo_request', 'turbo',\n                'santa') AS agent,\n    uniqExact(needle) AS devices\nFROM zentral_events_types_needles_aggs\nWHERE startsWith(needle, '_s:')\n  AND type IN ('mdm_request', 'osquery_request', 'munki_request', 'monolith_munki_request', 'turbo_request', 'santa_preflight', 'santa_postflight')\n  AND date < today()\nGROUP BY time, agent\nHAVING agent IN (${agents:singlequote})\nORDER BY time\n",
+          "refId": "A"
+        }
+      ],
+      "timeFrom": "31d",
+      "hideTimeOverride": false
+    }
+  ],
+  "preload": false,
+  "refresh": "",
+  "schemaVersion": 42,
+  "tags": [
+    "zentral",
+    "clickhouse"
+  ],
+  "templating": {
+    "list": [
+      {
+        "name": "agents",
+        "label": "Agents",
+        "description": "The agents that count. An agent that is not selected is ignored everywhere.",
+        "type": "custom",
+        "multi": true,
+        "includeAll": false,
+        "query": "mdm, osquery, santa, munki, monolith, turbo",
+        "options": [
+          {
+            "selected": true,
+            "text": "mdm",
+            "value": "mdm"
+          },
+          {
+            "selected": true,
+            "text": "osquery",
+            "value": "osquery"
+          },
+          {
+            "selected": true,
+            "text": "santa",
+            "value": "santa"
+          },
+          {
+            "selected": true,
+            "text": "munki",
+            "value": "munki"
+          },
+          {
+            "selected": true,
+            "text": "monolith",
+            "value": "monolith"
+          },
+          {
+            "selected": true,
+            "text": "turbo",
+            "value": "turbo"
+          }
+        ],
+        "current": {
+          "text": [
+            "mdm",
+            "osquery",
+            "santa",
+            "munki",
+            "monolith",
+            "turbo"
+          ],
+          "value": [
+            "mdm",
+            "osquery",
+            "santa",
+            "munki",
+            "monolith",
+            "turbo"
+          ]
+        }
+      },
+      {
+        "name": "active_within",
+        "label": "Active within",
+        "description": "Active: talked to Zentral in this period. For a device and for an agent.",
+        "type": "custom",
+        "multi": false,
+        "includeAll": false,
+        "query": "1 day : 1, 3 days : 3, 7 days : 7, 14 days : 14",
+        "options": [
+          {
+            "selected": false,
+            "text": "1 day",
+            "value": "1"
+          },
+          {
+            "selected": true,
+            "text": "3 days",
+            "value": "3"
+          },
+          {
+            "selected": false,
+            "text": "7 days",
+            "value": "7"
+          },
+          {
+            "selected": false,
+            "text": "14 days",
+            "value": "14"
+          }
+        ],
+        "current": {
+          "text": "3 days",
+          "value": "3"
+        }
+      },
+      {
+        "name": "silent_after",
+        "label": "Silent after",
+        "description": "Silent: no contact for this period. For a device and for an agent. A value below 'Active within' is read as 'Active within'.",
+        "type": "custom",
+        "multi": false,
+        "includeAll": false,
+        "query": "3 days : 3, 7 days : 7, 14 days : 14, 30 days : 30, 60 days : 60, 90 days : 90",
+        "options": [
+          {
+            "selected": false,
+            "text": "3 days",
+            "value": "3"
+          },
+          {
+            "selected": true,
+            "text": "7 days",
+            "value": "7"
+          },
+          {
+            "selected": false,
+            "text": "14 days",
+            "value": "14"
+          },
+          {
+            "selected": false,
+            "text": "30 days",
+            "value": "30"
+          },
+          {
+            "selected": false,
+            "text": "60 days",
+            "value": "60"
+          },
+          {
+            "selected": false,
+            "text": "90 days",
+            "value": "90"
+          }
+        ],
+        "current": {
+          "text": "7 days",
+          "value": "7"
+        }
+      },
+      {
+        "name": "zentral_url",
+        "label": "Zentral URL",
+        "type": "textbox",
+        "description": "The base URL of Zentral, for the links of the serial numbers.",
+        "query": "https://zentral.example.com",
+        "current": {
+          "text": "https://zentral.example.com",
+          "value": "https://zentral.example.com"
+        },
+        "options": [
+          {
+            "selected": true,
+            "text": "https://zentral.example.com",
+            "value": "https://zentral.example.com"
+          }
+        ]
+      }
+    ]
+  },
+  "time": {
+    "from": "now-2y",
+    "to": "now"
+  },
+  "timepicker": {},
+  "timezone": "",
+  "title": "Agent heartbeats",
+  "uid": "zentral-agent-heartbeats",
+  "version": 1,
+  "weekStart": ""
+}
