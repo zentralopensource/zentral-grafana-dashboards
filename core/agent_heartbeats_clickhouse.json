@@ -7,6 +7,13 @@
       "type": "datasource",
       "pluginId": "grafana-clickhouse-datasource",
       "pluginName": "ClickHouse"
+    },
+    {
+      "name": "VAR_ZENTRAL_URL",
+      "label": "Zentral URL",
+      "type": "constant",
+      "description": "The base URL of Zentral, for the links of the serial numbers.",
+      "value": "https://zentral.example.com"
     }
   ],
   "__elements": {},
@@ -1048,18 +1055,21 @@
       {
         "name": "zentral_url",
         "label": "Zentral URL",
-        "type": "textbox",
+        "type": "constant",
+        "hide": 2,
+        "skipUrlSync": true,
         "description": "The base URL of Zentral, for the links of the serial numbers.",
-        "query": "https://zentral.example.com",
+        "query": "${VAR_ZENTRAL_URL}",
         "current": {
-          "text": "https://zentral.example.com",
-          "value": "https://zentral.example.com"
+          "selected": false,
+          "text": "${VAR_ZENTRAL_URL}",
+          "value": "${VAR_ZENTRAL_URL}"
         },
         "options": [
           {
-            "selected": true,
-            "text": "https://zentral.example.com",
-            "value": "https://zentral.example.com"
+            "selected": false,
+            "text": "${VAR_ZENTRAL_URL}",
+            "value": "${VAR_ZENTRAL_URL}"
           }
         ]
       }
