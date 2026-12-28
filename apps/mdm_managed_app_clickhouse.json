@@ -1,0 +1,553 @@
+{
+  "__inputs": [
+    {
+      "name": "DS_CLICKHOUSE",
+      "label": "ClickHouse",
+      "description": "",
+      "type": "datasource",
+      "pluginId": "grafana-clickhouse-datasource",
+      "pluginName": "ClickHouse"
+    }
+  ],
+  "__elements": {},
+  "__requires": [
+    {
+      "type": "grafana",
+      "id": "grafana",
+      "name": "Grafana",
+      "version": "12.3.1"
+    },
+    {
+      "type": "datasource",
+      "id": "grafana-clickhouse-datasource",
+      "name": "ClickHouse",
+      "version": "4.11.4"
+    },
+    {
+      "type": "panel",
+      "id": "timeseries",
+      "name": "Time series",
+      "version": ""
+    }
+  ],
+  "annotations": {
+    "list": [
+      {
+        "builtIn": 1,
+        "datasource": {
+          "type": "datasource",
+          "uid": "grafana"
+        },
+        "enable": true,
+        "hide": true,
+        "iconColor": "rgba(0, 211, 255, 1)",
+        "name": "Annotations & Alerts",
+        "target": {
+          "limit": 100,
+          "matchAny": false,
+          "tags": [],
+          "type": "dashboard"
+        },
+        "type": "dashboard"
+      }
+    ]
+  },
+  "editable": true,
+  "fiscalYearStartMonth": 0,
+  "graphTooltip": 0,
+  "links": [],
+  "panels": [
+    {
+      "datasource": {
+        "type": "grafana-clickhouse-datasource",
+        "uid": "${DS_CLICKHOUSE}"
+      },
+      "description": "Share of each version among the devices with the app installed.",
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "axisBorderShow": false,
+            "axisCenteredZero": false,
+            "axisColorMode": "text",
+            "axisLabel": "",
+            "axisPlacement": "auto",
+            "barAlignment": 0,
+            "barWidthFactor": 1,
+            "drawStyle": "bars",
+            "fillOpacity": 100,
+            "gradientMode": "none",
+            "hideFrom": {
+              "legend": false,
+              "tooltip": false,
+              "viz": false
+            },
+            "insertNulls": false,
+            "lineInterpolation": "linear",
+            "lineWidth": 1,
+            "pointSize": 5,
+            "scaleDistribution": {
+              "type": "linear"
+            },
+            "showPoints": "auto",
+            "showValues": false,
+            "spanNulls": false,
+            "stacking": {
+              "group": "A",
+              "mode": "percent"
+            },
+            "thresholdsStyle": {
+              "mode": "off"
+            }
+          },
+          "mappings": [],
+          "min": 0,
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": 0
+              },
+              {
+                "color": "red",
+                "value": 80
+              }
+            ]
+          },
+          "unit": "percent",
+          "displayName": "${__field.labels.version}"
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 15,
+        "w": 24,
+        "x": 0,
+        "y": 0
+      },
+      "id": 11,
+      "options": {
+        "legend": {
+          "calcs": [],
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "hideZeros": false,
+          "mode": "single",
+          "sort": "none"
+        }
+      },
+      "pluginVersion": "12.3.1",
+      "targets": [
+        {
+          "datasource": {
+            "type": "grafana-clickhouse-datasource",
+            "uid": "${DS_CLICKHOUSE}"
+          },
+          "editorType": "sql",
+          "format": 0,
+          "meta": {
+            "builderOptions": {
+              "columns": [],
+              "database": "",
+              "limit": 1000,
+              "mode": "list",
+              "queryType": "table",
+              "table": ""
+            }
+          },
+          "pluginVersion": "4.11.4",
+          "queryType": "timeseries",
+          "rawSql": "WITH reports AS (\n    SELECT\n        serial_number,\n        toDateTime(created_at) AS ts,\n        payload.data.StatusItems.device.`operating-system`.family.:`String` AS os_family,\n        ifNull(payload.data.FullReport.:`Bool`, false) AS full_report,\n        dynamicType(payload.data.StatusItems.mdm.app) != 'None' AS has_apps,\n        indexOf(payload.data.StatusItems.mdm.app[].identifier.:`String`, ${app:sqlstring}) AS i,\n        payload.data.StatusItems.mdm.app[].state.:`String`[i] AS state,\n        payload.data.StatusItems.mdm.app[].`short-version`.:`String`[i] AS short_version,\n        ifNull(payload.data.StatusItems.mdm.app[]._removed.:`Bool`[i], false) AS removed,\n        -- '' = not installed, NULL = nothing new, keep the last known version\n        multiIf(i > 0 AND (removed OR state = 'managed-but-uninstalled'), '',\n                i > 0, short_version,\n                full_report, '',\n                NULL) AS installed\n    FROM zentral.zentral_events\n    WHERE type = 'mdm_request'\n      AND payload.endpoint.:`String` = 'status'\n      -- the reports can be partial: go back far enough to find the last full one\n      AND created_at >= $__fromTime - INTERVAL 90 DAY\n      AND created_at <= $__toTime\n),\ndevices AS (\n    SELECT\n        serial_number,\n        ifNull(argMaxIf(os_family, ts, os_family IS NOT NULL), '') AS platform,\n        arraySort(groupArray(ts)) AS seen,\n        arraySort(x -> x.1, groupArrayIf((ts, assumeNotNull(installed)), installed IS NOT NULL)) AS changes\n    FROM reports\n    GROUP BY serial_number\n    HAVING max(has_apps) AND has([${platform:sqlstring}], platform)\n),\npoints AS (\n    SELECT\n        toDateTime(arrayJoin(range(toUInt32(toUnixTimestamp($__fromTime)), toUInt32(toUnixTimestamp($__toTime)) + 1, toUInt32($__interval_s)))) AS time,\n        serial_number,\n        arrayLast(x -> x <= time, seen) >= time - INTERVAL ${last_n_days} DAY AS active,\n        arrayLast(x -> x.1 <= time, changes).2 AS version\n    FROM devices\n)\nSELECT\n    time,\n    version,\n    100 * count() / sum(count()) OVER (PARTITION BY time) AS percent\nFROM (\n    SELECT time, version, count() OVER (PARTITION BY time, version) AS machines\n    FROM points\n    WHERE active AND version != ''\n)\nWHERE machines >= ${min_install_count}\nGROUP BY time, version\nORDER BY time, version\n",
+          "refId": "A"
+        }
+      ],
+      "title": "${app:text} - % total",
+      "type": "timeseries",
+      "interval": "6h"
+    },
+    {
+      "datasource": {
+        "type": "grafana-clickhouse-datasource",
+        "uid": "${DS_CLICKHOUSE}"
+      },
+      "description": "The fleet is the devices of the selected platforms that report the mdm.app status item. Macs do not report it.",
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "axisBorderShow": false,
+            "axisCenteredZero": false,
+            "axisColorMode": "text",
+            "axisLabel": "",
+            "axisPlacement": "auto",
+            "barAlignment": 0,
+            "barWidthFactor": 0.6,
+            "drawStyle": "line",
+            "fillOpacity": 0,
+            "gradientMode": "none",
+            "hideFrom": {
+              "legend": false,
+              "tooltip": false,
+              "viz": false
+            },
+            "insertNulls": false,
+            "lineInterpolation": "linear",
+            "lineWidth": 1,
+            "pointSize": 5,
+            "scaleDistribution": {
+              "type": "linear"
+            },
+            "showPoints": "auto",
+            "showValues": false,
+            "spanNulls": false,
+            "stacking": {
+              "group": "A",
+              "mode": "none"
+            },
+            "thresholdsStyle": {
+              "mode": "off"
+            }
+          },
+          "decimals": 0,
+          "mappings": [],
+          "min": 0,
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": 0
+              },
+              {
+                "color": "red",
+                "value": 80
+              }
+            ]
+          },
+          "unit": "none",
+          "displayName": "${__field.labels.version_or_fleet}"
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 16,
+        "w": 12,
+        "x": 0,
+        "y": 15
+      },
+      "id": 4,
+      "options": {
+        "legend": {
+          "calcs": [],
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "hideZeros": false,
+          "mode": "single",
+          "sort": "none"
+        }
+      },
+      "pluginVersion": "12.3.1",
+      "targets": [
+        {
+          "datasource": {
+            "type": "grafana-clickhouse-datasource",
+            "uid": "${DS_CLICKHOUSE}"
+          },
+          "editorType": "sql",
+          "format": 0,
+          "meta": {
+            "builderOptions": {
+              "columns": [],
+              "database": "",
+              "limit": 1000,
+              "mode": "list",
+              "queryType": "table",
+              "table": ""
+            }
+          },
+          "pluginVersion": "4.11.4",
+          "queryType": "timeseries",
+          "rawSql": "WITH reports AS (\n    SELECT\n        serial_number,\n        toDateTime(created_at) AS ts,\n        payload.data.StatusItems.device.`operating-system`.family.:`String` AS os_family,\n        ifNull(payload.data.FullReport.:`Bool`, false) AS full_report,\n        dynamicType(payload.data.StatusItems.mdm.app) != 'None' AS has_apps,\n        indexOf(payload.data.StatusItems.mdm.app[].identifier.:`String`, ${app:sqlstring}) AS i,\n        payload.data.StatusItems.mdm.app[].state.:`String`[i] AS state,\n        payload.data.StatusItems.mdm.app[].`short-version`.:`String`[i] AS short_version,\n        ifNull(payload.data.StatusItems.mdm.app[]._removed.:`Bool`[i], false) AS removed,\n        -- '' = not installed, NULL = nothing new, keep the last known version\n        multiIf(i > 0 AND (removed OR state = 'managed-but-uninstalled'), '',\n                i > 0, short_version,\n                full_report, '',\n                NULL) AS installed\n    FROM zentral.zentral_events\n    WHERE type = 'mdm_request'\n      AND payload.endpoint.:`String` = 'status'\n      -- the reports can be partial: go back far enough to find the last full one\n      AND created_at >= $__fromTime - INTERVAL 90 DAY\n      AND created_at <= $__toTime\n),\ndevices AS (\n    SELECT\n        serial_number,\n        ifNull(argMaxIf(os_family, ts, os_family IS NOT NULL), '') AS platform,\n        arraySort(groupArray(ts)) AS seen,\n        arraySort(x -> x.1, groupArrayIf((ts, assumeNotNull(installed)), installed IS NOT NULL)) AS changes\n    FROM reports\n    GROUP BY serial_number\n    HAVING max(has_apps) AND has([${platform:sqlstring}], platform)\n),\npoints AS (\n    SELECT\n        toDateTime(arrayJoin(range(toUInt32(toUnixTimestamp($__fromTime)), toUInt32(toUnixTimestamp($__toTime)) + 1, toUInt32($__interval_s)))) AS time,\n        serial_number,\n        arrayLast(x -> x <= time, seen) >= time - INTERVAL ${last_n_days} DAY AS active,\n        arrayLast(x -> x.1 <= time, changes).2 AS version\n    FROM devices\n)\nSELECT\n    time,\n    arrayJoin([version, 'fleet']) AS version_or_fleet,\n    count() AS machines\nFROM points\nWHERE active\nGROUP BY time, version_or_fleet\nHAVING version_or_fleet = 'fleet' OR (version_or_fleet != '' AND machines >= ${min_install_count})\nORDER BY time, version_or_fleet\n",
+          "refId": "A"
+        }
+      ],
+      "title": "${app:text} - Absolute",
+      "type": "timeseries",
+      "interval": "6h"
+    },
+    {
+      "datasource": {
+        "type": "grafana-clickhouse-datasource",
+        "uid": "${DS_CLICKHOUSE}"
+      },
+      "description": "The fleet is the devices of the selected platforms that report the mdm.app status item. Macs do not report it.",
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "palette-classic"
+          },
+          "custom": {
+            "axisBorderShow": false,
+            "axisCenteredZero": false,
+            "axisColorMode": "text",
+            "axisLabel": "",
+            "axisPlacement": "auto",
+            "barAlignment": 0,
+            "barWidthFactor": 0.6,
+            "drawStyle": "line",
+            "fillOpacity": 0,
+            "gradientMode": "none",
+            "hideFrom": {
+              "legend": false,
+              "tooltip": false,
+              "viz": false
+            },
+            "insertNulls": false,
+            "lineInterpolation": "linear",
+            "lineWidth": 1,
+            "pointSize": 5,
+            "scaleDistribution": {
+              "type": "linear"
+            },
+            "showPoints": "auto",
+            "showValues": false,
+            "spanNulls": false,
+            "stacking": {
+              "group": "A",
+              "mode": "none"
+            },
+            "thresholdsStyle": {
+              "mode": "off"
+            }
+          },
+          "mappings": [],
+          "max": 100,
+          "min": 0,
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "green",
+                "value": 0
+              },
+              {
+                "color": "red",
+                "value": 80
+              }
+            ]
+          },
+          "unit": "percent",
+          "displayName": "${__field.labels.version}"
+        },
+        "overrides": []
+      },
+      "gridPos": {
+        "h": 16,
+        "w": 12,
+        "x": 12,
+        "y": 15
+      },
+      "id": 7,
+      "options": {
+        "legend": {
+          "calcs": [],
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "hideZeros": false,
+          "mode": "single",
+          "sort": "none"
+        }
+      },
+      "pluginVersion": "12.3.1",
+      "targets": [
+        {
+          "datasource": {
+            "type": "grafana-clickhouse-datasource",
+            "uid": "${DS_CLICKHOUSE}"
+          },
+          "editorType": "sql",
+          "format": 0,
+          "meta": {
+            "builderOptions": {
+              "columns": [],
+              "database": "",
+              "limit": 1000,
+              "mode": "list",
+              "queryType": "table",
+              "table": ""
+            }
+          },
+          "pluginVersion": "4.11.4",
+          "queryType": "timeseries",
+          "rawSql": "WITH reports AS (\n    SELECT\n        serial_number,\n        toDateTime(created_at) AS ts,\n        payload.data.StatusItems.device.`operating-system`.family.:`String` AS os_family,\n        ifNull(payload.data.FullReport.:`Bool`, false) AS full_report,\n        dynamicType(payload.data.StatusItems.mdm.app) != 'None' AS has_apps,\n        indexOf(payload.data.StatusItems.mdm.app[].identifier.:`String`, ${app:sqlstring}) AS i,\n        payload.data.StatusItems.mdm.app[].state.:`String`[i] AS state,\n        payload.data.StatusItems.mdm.app[].`short-version`.:`String`[i] AS short_version,\n        ifNull(payload.data.StatusItems.mdm.app[]._removed.:`Bool`[i], false) AS removed,\n        -- '' = not installed, NULL = nothing new, keep the last known version\n        multiIf(i > 0 AND (removed OR state = 'managed-but-uninstalled'), '',\n                i > 0, short_version,\n                full_report, '',\n                NULL) AS installed\n    FROM zentral.zentral_events\n    WHERE type = 'mdm_request'\n      AND payload.endpoint.:`String` = 'status'\n      -- the reports can be partial: go back far enough to find the last full one\n      AND created_at >= $__fromTime - INTERVAL 90 DAY\n      AND created_at <= $__toTime\n),\ndevices AS (\n    SELECT\n        serial_number,\n        ifNull(argMaxIf(os_family, ts, os_family IS NOT NULL), '') AS platform,\n        arraySort(groupArray(ts)) AS seen,\n        arraySort(x -> x.1, groupArrayIf((ts, assumeNotNull(installed)), installed IS NOT NULL)) AS changes\n    FROM reports\n    GROUP BY serial_number\n    HAVING max(has_apps) AND has([${platform:sqlstring}], platform)\n),\npoints AS (\n    SELECT\n        toDateTime(arrayJoin(range(toUInt32(toUnixTimestamp($__fromTime)), toUInt32(toUnixTimestamp($__toTime)) + 1, toUInt32($__interval_s)))) AS time,\n        serial_number,\n        arrayLast(x -> x <= time, seen) >= time - INTERVAL ${last_n_days} DAY AS active,\n        arrayLast(x -> x.1 <= time, changes).2 AS version\n    FROM devices\n)\nSELECT time, version, percent\nFROM (\n    SELECT\n        time,\n        version,\n        count() AS machines,\n        100 * machines / sum(machines) OVER (PARTITION BY time) AS percent\n    FROM points\n    WHERE active\n    GROUP BY time, version\n)\nWHERE version != '' AND machines >= ${min_install_count}\nORDER BY time, version\n",
+          "refId": "A"
+        }
+      ],
+      "title": "${app:text} - % fleet",
+      "type": "timeseries",
+      "interval": "6h"
+    }
+  ],
+  "preload": false,
+  "refresh": "",
+  "schemaVersion": 42,
+  "tags": [],
+  "templating": {
+    "list": [
+      {
+        "current": {
+          "text": "30",
+          "value": "30"
+        },
+        "description": "Only count the devices that sent a DDM status report in the last N days",
+        "label": "Last N Days",
+        "name": "last_n_days",
+        "options": [
+          {
+            "selected": false,
+            "text": "1",
+            "value": "1"
+          },
+          {
+            "selected": false,
+            "text": "7",
+            "value": "7"
+          },
+          {
+            "selected": false,
+            "text": "14",
+            "value": "14"
+          },
+          {
+            "selected": true,
+            "text": "30",
+            "value": "30"
+          },
+          {
+            "selected": false,
+            "text": "45",
+            "value": "45"
+          },
+          {
+            "selected": false,
+            "text": "90",
+            "value": "90"
+          }
+        ],
+        "query": "1,7,14,30,45,90",
+        "type": "custom"
+      },
+      {
+        "allValue": "platform",
+        "current": {
+          "text": [
+            "All"
+          ],
+          "value": [
+            "$__all"
+          ]
+        },
+        "datasource": {
+          "type": "grafana-clickhouse-datasource",
+          "uid": "${DS_CLICKHOUSE}"
+        },
+        "definition": "SELECT platform\nFROM (\n    SELECT\n        serial_number,\n        ifNull(argMaxIf(payload.data.StatusItems.device.`operating-system`.family.:`String`, created_at, payload.data.StatusItems.device.`operating-system`.family.:`String` IS NOT NULL), '') AS platform\n    FROM zentral.zentral_events\n    WHERE type = 'mdm_request'\n      AND payload.endpoint.:`String` = 'status'\n      AND created_at >= now() - INTERVAL 90 DAY\n    GROUP BY serial_number\n    HAVING max(dynamicType(payload.data.StatusItems.mdm.app) != 'None')\n)\nWHERE platform != ''\nGROUP BY platform\nORDER BY platform\n",
+        "description": "Platforms with devices that report their managed apps",
+        "includeAll": true,
+        "label": "Platform",
+        "multi": true,
+        "name": "platform",
+        "options": [],
+        "query": "SELECT platform\nFROM (\n    SELECT\n        serial_number,\n        ifNull(argMaxIf(payload.data.StatusItems.device.`operating-system`.family.:`String`, created_at, payload.data.StatusItems.device.`operating-system`.family.:`String` IS NOT NULL), '') AS platform\n    FROM zentral.zentral_events\n    WHERE type = 'mdm_request'\n      AND payload.endpoint.:`String` = 'status'\n      AND created_at >= now() - INTERVAL 90 DAY\n    GROUP BY serial_number\n    HAVING max(dynamicType(payload.data.StatusItems.mdm.app) != 'None')\n)\nWHERE platform != ''\nGROUP BY platform\nORDER BY platform\n",
+        "refresh": 1,
+        "regex": "",
+        "type": "query"
+      },
+      {
+        "current": {},
+        "datasource": {
+          "type": "grafana-clickhouse-datasource",
+          "uid": "${DS_CLICKHOUSE}"
+        },
+        "definition": "SELECT\n    app.1 AS identifier,\n    concat(argMax(app.2, app.3), ' (', identifier, ')') AS name\nFROM (\n    SELECT\n        ifNull(argMaxIf(payload.data.StatusItems.device.`operating-system`.family.:`String`, created_at, payload.data.StatusItems.device.`operating-system`.family.:`String` IS NOT NULL), '') AS platform,\n        groupArrayArray(arrayMap((i, n) -> (i, n, created_at),\n                                 payload.data.StatusItems.mdm.app[].identifier.:`String`,\n                                 payload.data.StatusItems.mdm.app[].name.:`String`)) AS apps\n    FROM zentral.zentral_events\n    WHERE type = 'mdm_request'\n      AND payload.endpoint.:`String` = 'status'\n      AND created_at >= now() - INTERVAL 90 DAY\n    GROUP BY serial_number\n    HAVING notEmpty(apps) AND has([${platform:sqlstring}], platform)\n)\nARRAY JOIN apps AS app\nWHERE app.2 IS NOT NULL\nGROUP BY identifier\nORDER BY lower(name)\n",
+        "includeAll": false,
+        "label": "App",
+        "name": "app",
+        "options": [],
+        "query": "SELECT\n    app.1 AS identifier,\n    concat(argMax(app.2, app.3), ' (', identifier, ')') AS name\nFROM (\n    SELECT\n        ifNull(argMaxIf(payload.data.StatusItems.device.`operating-system`.family.:`String`, created_at, payload.data.StatusItems.device.`operating-system`.family.:`String` IS NOT NULL), '') AS platform,\n        groupArrayArray(arrayMap((i, n) -> (i, n, created_at),\n                                 payload.data.StatusItems.mdm.app[].identifier.:`String`,\n                                 payload.data.StatusItems.mdm.app[].name.:`String`)) AS apps\n    FROM zentral.zentral_events\n    WHERE type = 'mdm_request'\n      AND payload.endpoint.:`String` = 'status'\n      AND created_at >= now() - INTERVAL 90 DAY\n    GROUP BY serial_number\n    HAVING notEmpty(apps) AND has([${platform:sqlstring}], platform)\n)\nARRAY JOIN apps AS app\nWHERE app.2 IS NOT NULL\nGROUP BY identifier\nORDER BY lower(name)\n",
+        "refresh": 1,
+        "regex": "",
+        "type": "query"
+      },
+      {
+        "current": {
+          "text": "1",
+          "value": "1"
+        },
+        "description": "Only display versions above a certain count threshold",
+        "label": "Min Install Count",
+        "name": "min_install_count",
+        "options": [
+          {
+            "selected": true,
+            "text": "1",
+            "value": "1"
+          },
+          {
+            "selected": false,
+            "text": "5",
+            "value": "5"
+          },
+          {
+            "selected": false,
+            "text": "10",
+            "value": "10"
+          },
+          {
+            "selected": false,
+            "text": "20",
+            "value": "20"
+          },
+          {
+            "selected": false,
+            "text": "50",
+            "value": "50"
+          },
+          {
+            "selected": false,
+            "text": "100",
+            "value": "100"
+          }
+        ],
+        "query": "1,5,10,20,50,100",
+        "type": "custom"
+      }
+    ]
+  },
+  "time": {
+    "from": "now-30d",
+    "to": "now"
+  },
+  "timepicker": {},
+  "timezone": "",
+  "title": "MDM managed app",
+  "uid": "mdm-managed-app",
+  "version": 1,
+  "weekStart": "",
+  "id": null,
+  "description": "Installed versions of the managed apps, from the mdm.app item of the DDM status reports. Macs do not report this item."
+}
